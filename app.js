@@ -49,6 +49,7 @@ var pickViewDate = new Date();
 var pickCalendarOpen = false;
 var currentUser = null;
 var appBooted = false;
+var isAdminUser = false;
 
 function pad2(n){ return n<10 ? '0'+n : ''+n; }
 function toISO(d){ return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate()); }
@@ -173,13 +174,13 @@ async function showApp(){
   document.getElementById('login-screen').hidden = true;
   document.getElementById('app-screen').hidden = false;
   var adminRes = await supabaseClient.rpc('is_admin_user');
-  var isAdmin = !!adminRes.data;
-  document.getElementById('history-btn').hidden = !isAdmin;
+  isAdminUser = !!adminRes.data;
+  document.getElementById('history-btn').hidden = !isAdminUser;
   await loadBookings();
   renderCalendar();
   wireCalendarNav();
   wireModal();
-  if (isAdmin) await handleUrlAdminAction();
+  if (isAdminUser) await handleUrlAdminAction();
 }
 
 async function handleUrlAdminAction(){
@@ -858,16 +859,18 @@ function openModal(id, prefillDate){
   deleteArmed = false;
   delBtn.textContent = 'Eliminar';
   delBtn.classList.remove('btn-danger-armed');
+  var canEdit = true;
   if (id){
     var b = state.bookings.filter(function(x){ return x.id === id; })[0];
-    document.getElementById('modal-title').textContent = 'Editar reserva';
+    canEdit = isAdminUser || !!(currentUser && b.by === currentUser.email);
+    document.getElementById('modal-title').textContent = canEdit ? 'Editar reserva' : 'Reserva';
     pickStart = b.start;
     pickEnd = b.end;
     document.getElementById('f-desc').value = b.desc || '';
     document.getElementById('f-exclusive').checked = !!b.exclusive;
     var boxes = document.querySelectorAll('input[name="users"]');
     for (var i=0;i<boxes.length;i++) boxes[i].checked = b.users.indexOf(boxes[i].value) !== -1;
-    delBtn.hidden = false;
+    delBtn.hidden = !canEdit;
     // Shows who it's currently attributed to; only changes to the viewer's
     // own email if they actually save an edit (see saveBooking).
     document.getElementById('f-by').value = b.by || '';
@@ -879,12 +882,31 @@ function openModal(id, prefillDate){
     delBtn.hidden = true;
     document.getElementById('f-by').value = (currentUser && currentUser.email) || '';
   }
+  setFormEditable(canEdit);
   pickViewDate = parseISO(pickStart);
   pickViewDate.setDate(1);
   pickCalendarOpen = false;
   renderMiniCal();
   validateDatesLive();
   document.getElementById('modal-backdrop').hidden = false;
+}
+
+// Only the booking's creator (by_name) or an admin can edit/delete it — this
+// mirrors the RLS policies on the bookings table (the real enforcement;
+// this is just so non-owners see a read-only form instead of a save that
+// silently fails at the database).
+function setFormEditable(editable){
+  document.getElementById('f-start-box').disabled = !editable;
+  document.getElementById('f-end-box').disabled = !editable;
+  document.getElementById('f-desc').disabled = !editable;
+  document.getElementById('f-exclusive').disabled = !editable;
+  var boxes = document.querySelectorAll('input[name="users"]');
+  for (var i=0;i<boxes.length;i++) boxes[i].disabled = !editable;
+  document.getElementById('f-save').hidden = !editable;
+  document.getElementById('f-readonly-note').hidden = editable;
+  if (!editable){
+    pickCalendarOpen = false;
+  }
 }
 
 function closeModal(){
