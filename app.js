@@ -862,7 +862,12 @@ function openModal(id, prefillDate){
   var canEdit = true;
   if (id){
     var b = state.bookings.filter(function(x){ return x.id === id; })[0];
-    canEdit = isAdminUser || !!(currentUser && b.by === currentUser.email);
+    // Admins do NOT get an edit/delete bypass here — this modal is reached
+    // through regular calendar browsing (day cell, month list, fab-add).
+    // The only admin override for someone else's booking is the "Reverter"
+    // action inside the Histórico admin panel (see revertHistoryEntry),
+    // which doesn't go through this modal at all.
+    canEdit = !!(currentUser && b.by === currentUser.email);
     document.getElementById('modal-title').textContent = canEdit ? 'Editar reserva' : 'Reserva';
     pickStart = b.start;
     pickEnd = b.end;
@@ -891,10 +896,11 @@ function openModal(id, prefillDate){
   document.getElementById('modal-backdrop').hidden = false;
 }
 
-// Only the booking's creator (by_name) or an admin can edit/delete it — this
-// mirrors the RLS policies on the bookings table (the real enforcement;
-// this is just so non-owners see a read-only form instead of a save that
-// silently fails at the database).
+// Disables/hides the form controls when the viewer isn't this booking's
+// creator. The RLS policies on the bookings table are the real enforcement
+// (owner or admin); this is stricter on purpose — during regular browsing
+// even an admin only gets a read-only view of someone else's booking, so
+// this is just UI, not the security boundary.
 function setFormEditable(editable){
   document.getElementById('f-start-box').disabled = !editable;
   document.getElementById('f-end-box').disabled = !editable;
