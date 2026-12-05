@@ -50,6 +50,9 @@ var pickCalendarOpen = false;
 var currentUser = null;
 var appBooted = false;
 var isAdminUser = false;
+// Tags (AM, T&C, F&T) whose bookings this user may edit/cancel besides their
+// own — loaded from the database (my_booking_tags) once signed in.
+var myTags = [];
 
 function pad2(n){ return n<10 ? '0'+n : ''+n; }
 function toISO(d){ return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate()); }
@@ -176,6 +179,8 @@ async function showApp(){
   var adminRes = await supabaseClient.rpc('is_admin_user');
   isAdminUser = !!adminRes.data;
   document.getElementById('history-btn').hidden = !isAdminUser;
+  var tagsRes = await supabaseClient.rpc('my_booking_tags');
+  myTags = (!tagsRes.error && Array.isArray(tagsRes.data)) ? tagsRes.data : [];
   await loadBookings();
   renderCalendar();
   wireCalendarNav();
@@ -688,6 +693,15 @@ function wireMonthPicker(){
   });
 }
 
+// Who may edit/cancel a booking: whoever created it, or anyone who manages one
+// of its tags (T&C, AM, F&T). Mirrors can_manage_booking() in the database,
+// which is what actually enforces it.
+function canManageBooking(b){
+  if (!currentUser) return false;
+  if (b.by === currentUser.email) return true;
+  return b.users.some(function(u){ return myTags.indexOf(u) !== -1; });
+}
+
 function formatRange(start,end){
   var s = parseISO(start), e = parseISO(end);
   if (start === end) return s.getDate()+' '+MONTHS[s.getMonth()].slice(0,3)+' '+s.getFullYear();
@@ -862,12 +876,14 @@ function openModal(id, prefillDate){
   var canEdit = true;
   if (id){
     var b = state.bookings.filter(function(x){ return x.id === id; })[0];
-    // Admins do NOT get an edit/delete bypass here — this modal is reached
+    // Editing is open to the booking's creator and to the people who manage
+    // one of its tags (see canManageBooking). Admins do NOT get an extra
+    // edit/delete bypass here — this modal is reached
     // through regular calendar browsing (day cell, month list, fab-add).
     // The only admin override for someone else's booking is the "Reverter"
     // action inside the Histórico admin panel (see revertHistoryEntry),
     // which doesn't go through this modal at all.
-    canEdit = !!(currentUser && b.by === currentUser.email);
+    canEdit = canManageBooking(b);
     document.getElementById('modal-title').textContent = canEdit ? 'Editar reserva' : 'Reserva';
     pickStart = b.start;
     pickEnd = b.end;
@@ -876,8 +892,8 @@ function openModal(id, prefillDate){
     var boxes = document.querySelectorAll('input[name="users"]');
     for (var i=0;i<boxes.length;i++) boxes[i].checked = b.users.indexOf(boxes[i].value) !== -1;
     delBtn.hidden = !canEdit;
-    // Shows who it's currently attributed to; only changes to the viewer's
-    // own email if they actually save an edit (see saveBooking).
+    // Shows the booking's original owner; an edit never changes it (see
+    // saveBooking).
     document.getElementById('f-by').value = b.by || '';
   } else {
     document.getElementById('modal-title').textContent = 'Nova reserva';
@@ -959,6 +975,9 @@ async function saveBooking(){
   if (editingId){
     var existing = state.bookings.filter(function(b){ return b.id === editingId; })[0];
     prevCreatedAt = existing ? existing.createdAt : null;
+    // Keep the original owner when someone else (a group editor) saves the
+    // edit — the database enforces this too (trg_keep_booking_owner).
+    if (existing && existing.by) by = existing.by;
   }
   var booking = {
     id: editingId || ('bk_'+Date.now().toString(36)+Math.random().toString(36).slice(2,7)),
@@ -1070,9 +1089,19 @@ async function commitBookings(rawNext){
       var delRes = await supabaseClient.from('bookings').delete().in('id', toDelete);
       if (delRes.error) throw delRes.error;
     }
-    if (toUpsert.length){
-      var upRes = await supabaseClient.from('bookings').upsert(toUpsert.map(bookingToRow));
-      if (upRes.error) throw upRes.error;
+    // New bookings are inserted; existing ones are updated by id. (An upsert
+    // would also run the insert rule "by_name = my own email", which would
+    // block a group editor saving someone else's booking.)
+    var toInsert = toUpsert.filter(function(b){ return !prevById[b.id]; });
+    var toUpdate = toUpsert.filter(function(b){ return !!prevById[b.id]; });
+    if (toInsert.length){
+      var insRes = await supabaseClient.from('bookings').insert(toInsert.map(bookingToRow));
+      if (insRes.error) throw insRes.error;
+    }
+    for (var i = 0; i < toUpdate.length; i++){
+      var row = bookingToRow(toUpdate[i]);
+      var updRes = await supabaseClient.from('bookings').update(row).eq('id', row.id);
+      if (updRes.error) throw updRes.error;
     }
     state.bookings = coalesced;
     return { ok: true };
