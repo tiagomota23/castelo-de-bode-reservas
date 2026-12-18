@@ -22,11 +22,17 @@ window.addEventListener('pageshow', function(event){
 // leaving the user stuck on the login screen.
 var urlHadOAuthCode = /[?&](code|access_token)=/.test(window.location.search + window.location.hash);
 
+// Colours live in app.css (--user-am/--user-tc/--user-ft); cls picks them.
 var USERS = {
-  'AM':  {label:'AM',  color:'#1F5F74'},
-  'T&C': {label:'T&C', color:'#A15C3B'},
-  'F&T': {label:'F&T', color:'#4C7A52'}
+  'AM':  {label:'AM',  cls:'u-am'},
+  'T&C': {label:'T&C', cls:'u-tc'},
+  'F&T': {label:'F&T', cls:'u-ft'}
 };
+function userMeta(u){ return USERS[u] || {label:u, cls:'u-other'}; }
+function userChipHtml(u){
+  var meta = userMeta(u);
+  return '<span class="chip '+meta.cls+'">'+escapeHtml(meta.label)+'</span>';
+}
 var SHORT_LABEL = { 'AM':'AM', 'T&C':'TC', 'F&T':'FT' };
 
 var ADMIN_EMAIL = 'tiago.mota@gmail.com';
@@ -294,13 +300,10 @@ function makeDayCell(dateObj, isCurrentMonth){
       b.users.forEach(function(u){
         if (seenUsers[u]) return;
         seenUsers[u] = true;
-        var meta = USERS[u] || {label:u, color:'#999'};
+        var meta = userMeta(u);
         var tag = document.createElement('i');
-        tag.className = 'day-tag';
+        tag.className = 'day-tag ' + meta.cls;
         tag.textContent = SHORT_LABEL[u] || meta.label;
-        tag.style.color = meta.color;
-        tag.style.borderColor = meta.color;
-        tag.style.background = meta.color + '1a';
         marks.appendChild(tag);
       });
     });
@@ -382,10 +385,7 @@ function renderMonthList(){
     var row = document.createElement('button');
     row.type = 'button';
     row.className = 'booking-row';
-    var chips = b.users.map(function(u){
-      var meta = USERS[u] || {label:u,color:'#999'};
-      return '<span class="chip" style="background:'+meta.color+'22;color:'+meta.color+';border-color:'+meta.color+'">'+escapeHtml(meta.label)+'</span>';
-    }).join('');
+    var chips = b.users.map(userChipHtml).join('');
     row.innerHTML =
       '<div class="booking-row-range">'+formatRange(b.start,b.end)+'</div>'+
       '<div class="booking-row-top">'+chips+(b.exclusive?'<span class="excl-badge">★ exclusivo</span>':'')+'</div>'+
@@ -735,10 +735,7 @@ function openDayPanel(iso){
     var row = document.createElement('button');
     row.type = 'button';
     row.className = 'booking-row';
-    var chips = b.users.map(function(u){
-      var meta = USERS[u] || {label:u,color:'#999'};
-      return '<span class="chip" style="background:'+meta.color+'22;color:'+meta.color+';border-color:'+meta.color+'">'+escapeHtml(meta.label)+'</span>';
-    }).join('');
+    var chips = b.users.map(userChipHtml).join('');
     row.innerHTML =
       '<div class="booking-row-range">'+formatRange(b.start,b.end)+'</div>'+
       '<div class="booking-row-top">'+chips+(b.exclusive?'<span class="excl-badge">★ exclusivo</span>':'')+'</div>'+
@@ -1108,6 +1105,14 @@ async function commitBookings(rawNext){
   } catch(e){
     return { ok: false, conflict: e && e.code === '23P01' };
   }
+}
+
+// PWA: the service worker caches the app shell only; Supabase calls are never
+// intercepted (see sw.js).
+if ('serviceWorker' in navigator){
+  window.addEventListener('load', function(){
+    navigator.serviceWorker.register('sw.js').catch(function(){});
+  });
 }
 
 boot();
